@@ -2,7 +2,7 @@ import { named, array, demand, fields, finite, identifier, integer, option, Work
 import { readTensor, TensorLiteral } from "../graph/tensor.js";
 import { Kernel } from "../cpu/contract.js";
 import { MAX_BYTES, MAX_VISITS } from "../planning/plan.js";
-import { Execution, RuntimeStats, StepStats } from "../planning/run.js";
+import { EventStats, Execution, RuntimeStats, StepStats } from "../planning/run.js";
 import { Difference, readTolerance, Tolerance } from "../workbench/compare.js";
 import { digest, digestId } from "./digest.js";
 
@@ -92,14 +92,41 @@ function readStep(value: unknown, i: number): StepStats {
   };
 }
 
+function readEvent(value: unknown, i: number): EventStats {
+  const path = `stats.events[${i}]`;
+  const raw = fields(value, path,
+    ["kind", "id", "epoch", "slot", "kernel", "recompute", "occupiedBytes", "scratchBytes", "visits", "reused", "durationMs"]);
+  demand(raw.kind === "load" || raw.kind === "compute", "CORRUPT", `${path} 的事件种类不受支持`);
+  let kernel: Kernel | null;
+  if (raw.kind === "compute") {
+    kernel = option(raw.kernel, path + ".kernel", KERNELS);
+  } else {
+    demand(raw.kernel === null, "CORRUPT", `${path} 的装入事件不能携带内核`);
+    kernel = null;
+  }
+  return {
+    kind: raw.kind,
+    id: identifier(raw.id, path + ".id"),
+    epoch: integer(raw.epoch, path + ".epoch", 0, 1024),
+    slot: integer(raw.slot, path + ".slot", -1, 255),
+    kernel,
+    recompute: boolean(raw.recompute, path + ".recompute"),
+    occupiedBytes: integer(raw.occupiedBytes, path + ".occupiedBytes", 0, MAX_BYTES),
+    scratchBytes: integer(raw.scratchBytes, path + ".scratchBytes", 0, MAX_BYTES),
+    visits: integer(raw.visits, path + ".visits", 1, MAX_VISITS),
+    reused: boolean(raw.reused, path + ".reused"),
+    durationMs: nonnegative(raw.durationMs, path + ".durationMs"),
+  };
+}
+
 function readStats(value: unknown): RuntimeStats {
   const raw = fields(value, "stats", [
     "requiredBytes", "sourceBytes", "slotBytes", "scratchBytes", "logicalPeakBytes", "retainedBytes",
     "reusedWrites", "visits", "kernels", "durationMs", "steps",
-  ]);
+  ], ["events", "recomputeVisits", "reloadVisits", "peakSlotBytes"]);
   const kernels = named(raw.kernels, "stats.kernels", (entry, path) => integer(entry, path, 1, 256));
   for (const key of Object.keys(kernels)) option(key, "stats.kernels", KERNELS);
-  return {
+  const stats: RuntimeStats = {
     requiredBytes: integer(raw.requiredBytes, "requiredBytes", 0, MAX_BYTES),
     sourceBytes: integer(raw.sourceBytes, "sourceBytes", 0, MAX_BYTES),
     slotBytes: integer(raw.slotBytes, "slotBytes", 0, MAX_BYTES),
@@ -112,6 +139,17 @@ function readStats(value: unknown): RuntimeStats {
     steps: array(raw.steps, "stats.steps", 256).map(readStep),
     kernels,
   };
+  if (raw.events !== undefined) {
+    stats.events = array(raw.events, "stats.events", 1024).map(readEvent);
+    stats.recomputeVisits = integer(raw.recomputeVisits, "recomputeVisits", 0, MAX_VISITS);
+    stats.reloadVisits = integer(raw.reloadVisits, "reloadVisits", 0, MAX_VISITS);
+    stats.peakSlotBytes = integer(raw.peakSlotBytes, "peakSlotBytes", 0, MAX_BYTES);
+    demand(stats.steps.length === 0, "CORRUPT", "扩展运行证据不能同时携带经典步骤");
+  } else {
+    demand(raw.recomputeVisits === undefined && raw.reloadVisits === undefined
+      && raw.peakSlotBytes === undefined, "CORRUPT", "经典运行证据不能携带扩展统计");
+  }
+  return stats;
 }
 
 export function readRun(value: unknown): RunEvidence {

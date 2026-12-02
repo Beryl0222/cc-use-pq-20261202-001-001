@@ -19,8 +19,38 @@ function measures(plan: Plan, runtime: ReturnType<typeof runPlan>["stats"]) {
 }
 
 function changes(baseline: Plan, candidate: Plan) {
-  const before = new Map(baseline.steps.map(step => [step.id, step]));
   const differences = [];
+  if (baseline.events !== undefined || candidate.events !== undefined) {
+    demand(baseline.events !== undefined && candidate.events !== undefined,
+      "PLAN_MISMATCH", "经典计划与扩展事件计划不能直接比较步骤");
+    const before = new Map(baseline.events.map((event, index) => [event.ref.id + "#" + event.ref.epoch, { event, index }]));
+    for (const replacement of candidate.events) {
+      const key = replacement.ref.id + "#" + replacement.ref.epoch;
+      const original = before.get(key);
+      demand(original !== undefined, "PLAN_MISMATCH", `两个计划执行了不同的物化事件 ${key}`);
+      before.delete(key);
+      const beforeCall = original.event.kind === "compute" ? original.event.call.kind : null;
+      const afterCall = replacement.kind === "compute" ? replacement.call.kind : null;
+      if (beforeCall !== afterCall || original.event.slot !== replacement.slot
+        || original.event.visits !== replacement.visits) {
+        differences.push({
+          node: replacement.ref.id,
+          epoch: replacement.ref.epoch,
+          baseline: {
+            kind: original.event.kind, kernel: beforeCall, slot: original.event.slot,
+            workspaceBytes: original.event.kind === "compute" ? original.event.scratchBytes : 0,
+          },
+          candidate: {
+            kind: replacement.kind, kernel: afterCall, slot: replacement.slot,
+            workspaceBytes: replacement.kind === "compute" ? replacement.scratchBytes : 0,
+          },
+        });
+      }
+    }
+    demand(before.size === 0, "PLAN_MISMATCH", "两个计划执行了不同的物化事件");
+    return differences;
+  }
+  const before = new Map(baseline.steps.map(step => [step.id, step]));
   for (const replacement of candidate.steps) {
     const original = before.get(replacement.id);
     demand(original !== undefined, "PLAN_MISMATCH", "两个计划执行了不同的图值");

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { bindGraph } from "../src/graph/bind.js";
-import { tracePlan, verifyStats } from "../src/planning/audit.js";
+import { tracePlan, traceClassicPlan, verifyStats } from "../src/planning/audit.js";
 import { planGraph, readConfiguration } from "../src/planning/plan.js";
 import { runPlan } from "../src/planning/run.js";
 import { WorkbenchError } from "../src/graph/wire.js";
@@ -21,7 +21,7 @@ test("物理容量、逻辑峰值和最终保留量不是同一个量", () => {
   assert.equal(reused.sourceBytes, 40);
   assert.deepEqual(reused.pruned, ["unused"]);
   assert.deepEqual(reused.steps.map(s => s.slot), [0, 1, 0, 2, 1]);
-  const trace = tracePlan(bound, reused);
+  const trace = traceClassicPlan(bound, reused);
   assert.equal(trace.retainedBytes, 24);
   assert.equal(trace.reusedWrites, 2);
   assert.deepEqual(trace.steps[2].remainingValues, ["clip", "logits"]);
@@ -51,7 +51,7 @@ test("可重复使用较大的槽，序列化只读有效张量区域", () => {
   assert.deepEqual(run.outputs.b, literal([2], [8, 6]));
   assert.equal(run.stats.steps[2].occupiedBytes, 16);
   assert.equal(run.stats.retainedBytes, 16);
-  assert.deepEqual(tracePlan(bound, plan).steps[2].remainingValues, ["b", "c"]);
+  assert.deepEqual(traceClassicPlan(bound, plan).steps[2].remainingValues, ["b", "c"]);
 });
 
 test("被图输出引用的输入始终驻留，未使用源和未执行算子不占用预算", () => {
@@ -70,7 +70,7 @@ test("被图输出引用的输入始终驻留，未使用源和未执行算子�
   assert.deepEqual(result.outputs, { a: literal([], [3]), b: literal([], [3]) });
   result.outputs.a.data[0] = 8;
   assert.equal(result.outputs.b.data[0], 3);
-  assert.deepEqual(tracePlan(bound, plan).steps, []);
+  assert.deepEqual(traceClassicPlan(bound, plan).steps, []);
 });
 
 test("独立追踪器可识别错误释放、覆盖共享值以及伪造运行证据", () => {

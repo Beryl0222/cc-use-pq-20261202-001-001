@@ -195,11 +195,18 @@ export class Workbench {
 
   private referenceOutputs(bound: ReturnType<typeof bindGraph>, plan: Plan) {
     const totalElements = plan.sources.reduce((n, id) => n + bound.sources.get(id)!.data.length, 0)
-      + plan.steps.reduce((n, step) => n + count(step.spec.shape), 0);
-    const referenceVisits = plan.steps.reduce((n, step) => {
-      if (step.call.kind !== "matmul-packed") return n + step.visits;
-      return n + count(step.spec.shape) * step.call.layout.k;
-    }, 0);
+      + bound.nodes.filter(entry => activeValues(bound).has(entry.node.id))
+        .reduce((n, entry) => n + count(entry.output.shape), 0);
+    const referenceVisits = plan.events === undefined
+      ? plan.steps.reduce((n, step) => {
+        if (step.call.kind !== "matmul-packed") return n + step.visits;
+        return n + count(step.spec.shape) * step.call.layout.k;
+      }, 0)
+      : plan.events.reduce((n, event) => {
+        if (event.kind === "load") return n;
+        if (event.call.kind !== "matmul-packed") return n + event.visits;
+        return n + count(event.spec.shape) * event.call.layout.k;
+      }, 0);
     demand(referenceVisits <= MAX_REFERENCE_VISITS && totalElements <= MAX_REFERENCE_ELEMENTS,
       "REFERENCE_LIMIT", "这次输入超过独立参考路径的小图范围");
     return executeReference(bound, activeValues(bound));
